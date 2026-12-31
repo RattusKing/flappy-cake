@@ -6,8 +6,8 @@ A cute, professional 2D browser game where you guide a kawaii cake through candl
 
 - ✨ Smooth physics and controls
 - 🎨 Neon cyberpunk aesthetic with colorful background
-- 🍰 Adorable animated cake character
-- 🕯️ Dynamic candle obstacles
+- 🍰 Adorable 3D-rendered cake character (made in Blender)
+- 🕯️ Striped 3D candle obstacles with live flames
 - 💫 Particle effects
 - 🎵 Sound effects
 - 📊 High score tracking (localStorage)
@@ -44,6 +44,7 @@ Glowing orbs occasionally float between the candles (roughly one every 9 candles
 2. Upload these files to the repository:
    - `index.html`
    - `game.js`
+   - the `assets/` folder
 3. Go to Settings → Pages
 4. Under "Source", select "main" branch
 5. Click Save
@@ -75,17 +76,35 @@ git push -u origin main
 
 ```
 flappy-cake/
-├── index.html    # Main HTML file with UI
-├── game.js       # Game logic and rendering
-└── README.md     # This file
+├── index.html              # Main HTML file with UI
+├── game.js                 # Game logic and rendering
+├── assets/                 # Sprites rendered in Blender (cake, blink, candle)
+├── art/render_sprites.py   # Blender script that builds and renders the sprites
+├── art/flappy-cake.blend   # The same scenes, saved for editing in Blender
+└── README.md               # This file
 ```
+
+## Art
+
+The cake and candles are 3D models rendered in Blender (4.2 LTS). To change
+them, edit `art/render_sprites.py` (or open `art/flappy-cake.blend` to look
+around) and re-render from the repository root:
+
+```bash
+blender -b --python art/render_sprites.py
+```
+
+This rewrites the PNGs in `assets/` and the `.blend` file. Set
+`FLAPPY_SAMPLES=16` for a quick preview render. If you change sprite sizes or
+the candle layout, update `SPRITES` in `game.js` to match. Flames, sparks and
+the background are still drawn in code.
 
 ## Technical Details
 
 - **Engine**: Pure HTML5 Canvas + JavaScript
 - **No external dependencies** - runs anywhere!
 - **60 FPS** smooth gameplay
-- **Collision detection** using AABB (Axis-Aligned Bounding Box)
+- **Collision detection** with circle-based hit shapes traced from the sprites
 - **Particle system** for visual effects
 - **Web Audio API** for sound effects
 
