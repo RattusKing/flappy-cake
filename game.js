@@ -8,14 +8,15 @@ const CONFIG = {
     },
     cake: {
         x: 120,
-        size: 40,
+        // Scales the sprite, the hit circles and the floor/ceiling checks together
+        size: 36,
         gravity: 0.6,
         jump: -10,
         maxVelocity: 12,
         // Hit shape: [x, y, radius] circles in the cake's own (rotating) frame,
         // in units of the 40px sprite. They cover the body a pixel inside the
         // art and leave out the cherry, so grazes go the player's way.
-        hitCircles: [[-9, -6, 10], [9, -6, 10], [-9, 9, 10], [9, 9, 10]]
+        hitCircles: [[-10, -10.5, 10], [10, -10.5, 10], [-10, 9.5, 10], [10, 9.5, 10]]
     },
     candles: {
         width: 60,
@@ -57,6 +58,58 @@ const CONFIG = {
         neon: ['#48dbfb', '#0abde3', '#10ac84', '#00d2d3']
     }
 };
+
+// Sprites rendered by art/render_sprites.py at 4 image pixels per game pixel.
+// The sizes and anchors here have to match that script.
+const SPRITES = {
+    cake: { src: 'assets/cake.png', size: 72 },
+    cakeBlink: { src: 'assets/cake-blink.png', size: 72 },
+    // The wax end is `above` px from the top, followed by one tile of wax with
+    // the drips, then one plain tile that repeats down the rest of the candle
+    candle: { src: 'assets/candle.png', width: 60, above: 20, tile: 68 }
+};
+const images = {};
+// Candle body patterns for lit and snuffed candles
+const candlePatterns = {};
+
+function loadSprites() {
+    return Promise.all(Object.entries(SPRITES).map(([name, sprite]) => new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => {
+            images[name] = img;
+            resolve();
+        };
+        img.onerror = () => reject(new Error('Could not load ' + sprite.src));
+        img.src = sprite.src;
+    })));
+}
+
+// A copy of an image faded toward the background colour. Snuffed candles use
+// it instead of transparency, which would show the joins between their pieces.
+function fadedCopy(img) {
+    const canvas = document.createElement('canvas');
+    canvas.width = img.width;
+    canvas.height = img.height;
+    const c = canvas.getContext('2d');
+    c.drawImage(img, 0, 0);
+    c.globalCompositeOperation = 'source-atop';
+    c.fillStyle = 'rgba(26, 26, 46, 0.65)';
+    c.fillRect(0, 0, img.width, img.height);
+    return canvas;
+}
+
+// The candle's repeating body tile as a vertical pattern in game pixels
+function makeCandlePattern(ctx, img) {
+    const S = SPRITES.candle;
+    const k = img.width / S.width;
+    const tile = document.createElement('canvas');
+    tile.width = img.width;
+    tile.height = Math.round(S.tile * k);
+    tile.getContext('2d').drawImage(img, 0, -Math.round((S.above + S.tile) * k));
+    const pattern = ctx.createPattern(tile, 'repeat-y');
+    pattern.setTransform(new DOMMatrix().scale(1 / k));
+    return pattern;
+}
 
 // Power-ups. weight = relative spawn odds; duration is in frames (60 = 1s),
 // and items without one are instant or held until used.
@@ -118,6 +171,9 @@ function groundY() {
 function init() {
     game.canvas = document.getElementById('gameCanvas');
     game.ctx = game.canvas.getContext('2d');
+    images.candleSnuffed = fadedCopy(images.candle);
+    candlePatterns.lit = makeCandlePattern(game.ctx, images.candle);
+    candlePatterns.snuffed = makeCandlePattern(game.ctx, images.candleSnuffed);
 
     // Match the backing store to the on-screen size so the game stays crisp
     resizeCanvas();
@@ -897,8 +953,6 @@ function drawToasts(ctx) {
 }
 
 // Draw Cake
-// A kawaii slice of strawberry cake: two pink sponge layers with a cream
-// filling, white frosting dripping over the top, a cherry, and a happy face.
 function drawCake(ctx) {
     ctx.save();
     ctx.translate(CONFIG.cake.x, game.cake.y);
@@ -930,138 +984,15 @@ function drawCake(ctx) {
         ctx.globalAlpha = 0.35;
     }
 
-    const s = CONFIG.cake.size;
-    const half = s / 2;
-    const top = -half + 4;          // top of the sponge (frosting sits above)
-    const bottom = half;
-    const bodyH = bottom - top;
-    const r = 6;                    // corner radius
-
-    // Drop shadow
-    ctx.save();
+    // Blink for a few frames every four seconds
+    const sprite = game.frames % 240 < 8 ? images.cakeBlink : images.cake;
+    const size = SPRITES.cake.size * CONFIG.cake.size / 40;
     ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
     ctx.shadowBlur = 10;
     ctx.shadowOffsetY = 4;
-    ctx.fillStyle = '#ff6b9d';
-    roundedRect(ctx, -half, top, s, bodyH, r);
-    ctx.fill();
-    ctx.restore();
-
-    // Sponge body, clipped to the rounded shape
-    ctx.save();
-    roundedRect(ctx, -half, top, s, bodyH, r);
-    ctx.clip();
-
-    const sponge = ctx.createLinearGradient(-half, 0, half, 0);
-    sponge.addColorStop(0, '#ff8fb5');
-    sponge.addColorStop(0.5, '#ff6b9d');
-    sponge.addColorStop(1, '#e64a80');
-    ctx.fillStyle = sponge;
-    ctx.fillRect(-half, top, s, bodyH);
-
-    // Cream filling between the layers
-    ctx.fillStyle = '#fff4f7';
-    ctx.fillRect(-half, top + bodyH * 0.48, s, 4);
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.08)';
-    ctx.fillRect(-half, top + bodyH * 0.48 + 4, s, 2);
-
-    // Frosting cap with drips
-    ctx.fillStyle = '#fff7fa';
-    ctx.fillRect(-half, top, s, 7);
-    const drips = [[-half + 5, 7], [-half + 15, 12], [-half + 24, 6], [half - 8, 10]];
-    drips.forEach(([dx, len]) => {
-        ctx.beginPath();
-        ctx.rect(dx - 3, top + 6, 6, len - 3);
-        ctx.arc(dx, top + 6 + len - 3, 3, 0, Math.PI * 2);
-        ctx.fill();
-    });
-
-    // Sprinkles on the frosting
-    const sprinkles = [
-        [-half + 4, top + 2, '#48dbfb'], [-half + 11, top + 4, '#feca57'],
-        [-half + 20, top + 2, '#ff6b9d'], [-half + 29, top + 4, '#10ac84'],
-        [half - 5, top + 2, '#feca57']
-    ];
-    sprinkles.forEach(([sx, sy, color]) => {
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 1.6;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(sx, sy);
-        ctx.lineTo(sx + 3, sy + 1.5);
-        ctx.stroke();
-    });
-
-    // Glossy highlight
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
-    ctx.fillRect(-half, top, s * 0.35, bodyH);
-    ctx.restore();
-
-    // Cherry stem and cherry on top
-    ctx.strokeStyle = '#5b8c3a';
-    ctx.lineWidth = 1.8;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(0, top - 5);
-    ctx.quadraticCurveTo(3, top - 10, 5, top - 12);
-    ctx.stroke();
-
-    const cherry = ctx.createRadialGradient(-1.5, top - 6.5, 1, 0, top - 5, 5);
-    cherry.addColorStop(0, '#ff5c8a');
-    cherry.addColorStop(1, '#c81e4f');
-    ctx.fillStyle = cherry;
-    ctx.beginPath();
-    ctx.arc(0, top - 5, 5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
-    ctx.beginPath();
-    ctx.arc(-1.8, top - 7, 1.6, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Face: eyes
-    const eyeY = top + bodyH * 0.3;
-    [-7, 7].forEach(ex => {
-        ctx.fillStyle = '#2b1a24';
-        ctx.beginPath();
-        ctx.arc(ex, eyeY, 3.2, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#fff';
-        ctx.beginPath();
-        ctx.arc(ex - 1.1, eyeY - 1.1, 1.2, 0, Math.PI * 2);
-        ctx.fill();
-    });
-
-    // Rosy cheeks
-    ctx.fillStyle = 'rgba(255, 120, 150, 0.55)';
-    [-11, 11].forEach(cx => {
-        ctx.beginPath();
-        ctx.ellipse(cx, eyeY + 5, 3.2, 2, 0, 0, Math.PI * 2);
-        ctx.fill();
-    });
-
-    // Smile
-    ctx.strokeStyle = '#2b1a24';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.arc(0, eyeY + 4, 3.5, Math.PI * 0.15, Math.PI * 0.85);
-    ctx.stroke();
+    ctx.drawImage(sprite, -size / 2, -size / 2, size, size);
 
     ctx.restore();
-}
-
-// Path helper: rounded rectangle
-function roundedRect(ctx, x, y, w, h, r) {
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.lineTo(x + w - r, y);
-    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-    ctx.lineTo(x + w, y + h - r);
-    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-    ctx.lineTo(x + r, y + h);
-    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-    ctx.lineTo(x, y + r);
-    ctx.quadraticCurveTo(x, y, x + r, y);
-    ctx.closePath();
 }
 
 // Draw Candle
@@ -1075,9 +1006,6 @@ function drawCandle(ctx, candle) {
     const zone = CONFIG.candles.flameZone;
     const lit = !candle.snuffed;
 
-    ctx.save();
-    if (!lit) ctx.globalAlpha = 0.35;
-
     // Hanging candle (flipped vertically so the flame points down into the gap)
     ctx.save();
     ctx.translate(x, candle.topHeight - zone);
@@ -1089,8 +1017,6 @@ function drawCandle(ctx, candle) {
     ctx.save();
     ctx.translate(x, candle.bottomY + zone);
     drawCandleStick(ctx, width, groundY() - candle.bottomY - zone, candle.flicker + 1.3, lit);
-    ctx.restore();
-
     ctx.restore();
 }
 
@@ -1118,98 +1044,30 @@ function drawFloor(ctx) {
 }
 
 // Draw Candle Stick
-// Local coordinates: origin at the centre of the wax rim (wick end), the body
-// extends toward +y, and the flame extends toward -y.
+// Local coordinates: origin at the left edge of the wax end (wick end), the
+// body extends toward +y, and the flame extends toward -y.
 function drawCandleStick(ctx, w, len, phase, lit) {
     const cx = w / 2;
-    const rimRy = w * 0.16;
     const zone = CONFIG.candles.flameZone;
+    const S = SPRITES.candle;
+    const img = lit ? images.candle : images.candleSnuffed;
+    const k = img.width / S.width;
 
-    // --- Wax body ---------------------------------------------------------
-    ctx.save();
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
-    ctx.shadowBlur = 14;
-    ctx.shadowOffsetX = 5;
-    const body = ctx.createLinearGradient(0, 0, w, 0);
-    body.addColorStop(0, '#b52c58');
-    body.addColorStop(0.16, '#ff7aa2');
-    body.addColorStop(0.38, '#ffb6cb');
-    body.addColorStop(0.68, '#ff6b9d');
-    body.addColorStop(1, '#9c2149');
-    ctx.fillStyle = body;
-    ctx.fillRect(0, 0, w, len);
-    ctx.restore();
-
-    // Diagonal birthday-candle stripes, clipped to the body
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, 0, w, len);
-    ctx.clip();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.32)';
-    const stripeH = 11;
-    const stripeStep = 34;
-    const slant = w * 0.55;
-    for (let s = -slant; s < len + slant; s += stripeStep) {
-        ctx.beginPath();
-        ctx.moveTo(0, s + slant);
-        ctx.lineTo(w, s);
-        ctx.lineTo(w, s + stripeH);
-        ctx.lineTo(0, s + slant + stripeH);
-        ctx.closePath();
-        ctx.fill();
+    // Plain wax below the drips, tucked 2px under the top sprite to hide the join
+    if (len > S.tile) {
+        ctx.fillStyle = lit ? candlePatterns.lit : candlePatterns.snuffed;
+        ctx.fillRect(0, S.tile - 2, w, len - S.tile + 2);
     }
-    // Soft vertical highlight to sell the cylinder
-    const sheen = ctx.createLinearGradient(0, 0, w, 0);
-    sheen.addColorStop(0, 'rgba(0, 0, 0, 0.18)');
-    sheen.addColorStop(0.22, 'rgba(255, 255, 255, 0.10)');
-    sheen.addColorStop(0.35, 'rgba(255, 255, 255, 0.22)');
-    sheen.addColorStop(0.5, 'rgba(255, 255, 255, 0)');
-    sheen.addColorStop(1, 'rgba(0, 0, 0, 0.22)');
-    ctx.fillStyle = sheen;
-    ctx.fillRect(0, 0, w, len);
-    ctx.restore();
 
-    // --- Melted rim and drips -------------------------------------------
-    // Drips run down the side from the rim
-    ctx.fillStyle = '#ffd6e2';
-    drawDrip(ctx, w * 0.22, rimRy - 1, 5, 16);
-    drawDrip(ctx, w * 0.74, rimRy - 1, 4, 26);
-    drawDrip(ctx, w * 0.50, rimRy - 1, 3.5, 9);
-
-    // Rim (top face of the cylinder)
-    const cap = ctx.createLinearGradient(0, 0, w, 0);
-    cap.addColorStop(0, '#ffc2d3');
-    cap.addColorStop(0.5, '#ffe4ec');
-    cap.addColorStop(1, '#ff9fbd');
-    ctx.fillStyle = cap;
-    ctx.beginPath();
-    ctx.ellipse(cx, 0, w / 2, rimRy, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Pool of melted wax inside the rim, lit by the flame
-    const pool = ctx.createRadialGradient(cx, 0, 1, cx, 0, w / 2 - 4);
-    pool.addColorStop(0, 'rgba(255, 236, 200, 0.95)');
-    pool.addColorStop(0.6, 'rgba(255, 210, 225, 0.8)');
-    pool.addColorStop(1, 'rgba(255, 190, 210, 0.4)');
-    ctx.fillStyle = pool;
-    ctx.beginPath();
-    ctx.ellipse(cx, 0, w / 2 - 4, rimRy - 2.5, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // --- Wick ------------------------------------------------------------
-    ctx.strokeStyle = '#3b2323';
-    ctx.lineWidth = 2.5;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(cx, -1);
-    ctx.quadraticCurveTo(cx + 2, -5, cx, -8);
-    ctx.stroke();
+    // Wick, rim and drips (cut short if the candle is shorter than that)
+    const shown = Math.min(S.tile, Math.max(len, 0));
+    ctx.drawImage(img, 0, 0, img.width, (S.above + shown) * k, 0, -S.above, w, S.above + shown);
 
     const t = performance.now() / 1000;
 
     if (!lit) {
         // Wisp of smoke curling off the blown-out wick
-        ctx.strokeStyle = 'rgba(220, 220, 230, 0.8)';
+        ctx.strokeStyle = 'rgba(220, 220, 230, 0.45)';
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.moveTo(cx, -8);
@@ -1274,14 +1132,6 @@ function drawTeardrop(ctx, cx, baseY, w, h) {
     ctx.arc(cx, belly, w, 0, Math.PI, false);
     ctx.bezierCurveTo(cx - w, top + h * 0.55, cx - w * 0.15, top + h * 0.3, cx, top);
     ctx.closePath();
-}
-
-// Draw Drip: a rounded run of wax starting at (x, y) and flowing toward +y
-function drawDrip(ctx, x, y, radius, length) {
-    ctx.beginPath();
-    ctx.rect(x - radius, y, radius * 2, length - radius);
-    ctx.arc(x, y + length - radius, radius, 0, Math.PI * 2);
-    ctx.fill();
 }
 
 // Game Over
@@ -1377,4 +1227,6 @@ function playSound(type) {
 }
 
 // Initialize on load
-window.addEventListener('load', init);
+window.addEventListener('load', () => {
+    loadSprites().then(init, err => console.error(err));
+});
