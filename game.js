@@ -59,6 +59,31 @@ const CONFIG = {
     }
 };
 
+// Game feel: squash and stretch on the cake, and screen shake on big hits
+const JUICE = {
+    // Spring that pulls the cake's stretch back to 0 (wobbles for ~0.5s)
+    springStiffness: 0.25,
+    springDamping: 0.3,
+    // Stretch amounts: +0.2 = 20% taller and 1/1.2 as wide
+    flapStretch: 0.22,
+    bounceSquash: -0.3,
+    reviveStretch: 0.3,
+    // Screen shake: "trauma" from 0 to 1 that fades out; the offset grows
+    // with trauma squared so small bumps stay subtle
+    maxShake: 12,       // px at full trauma
+    maxShakeTilt: 1.2,  // degrees at full trauma
+    traumaDecay: 0.035, // per step, so a full shake lasts about half a second
+    deathTrauma: 1,
+    shieldTrauma: 0.6,
+    reviveTrauma: 0.7,
+    // Candles reach this far past the screen edges so a shake never shows a gap
+    edgeBleed: 20,
+    // Wait before the game-over screen covers the death burst and shake
+    gameOverDelayMs: 600
+};
+// Players who ask their OS for less motion get no screen shake
+const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 // Sprites rendered by art/render_sprites.py at 4 image pixels per game pixel.
 // The sizes and anchors here have to match that script.
 const SPRITES = {
@@ -140,8 +165,13 @@ const game = {
     cake: {
         y: CONFIG.canvas.height / 2,
         velocity: 0,
-        rotation: 0
+        rotation: 0,
+        // Squash and stretch: >0 taller and thinner, <0 shorter and wider
+        stretch: 0,
+        stretchVelocity: 0
     },
+    // Screen shake strength, 0 to 1
+    trauma: 0,
     candles: [],
     particles: [],
     // Pre-rolled top heights for upcoming candles (lets X-ray preview them)
@@ -270,6 +300,9 @@ function startGame() {
     game.cake.y = CONFIG.canvas.height / 2;
     game.cake.velocity = 0;
     game.cake.rotation = 0;
+    game.cake.stretch = 0;
+    game.cake.stretchVelocity = 0;
+    game.trauma = 0;
     game.candles = [];
     game.particles = [];
     game.gapQueue = [];
@@ -294,6 +327,7 @@ function startGame() {
 function jump() {
     game.hasStarted = true;
     game.cake.velocity = CONFIG.cake.jump;
+    setStretch(JUICE.flapStretch);
     createParticles(CONFIG.cake.x, game.cake.y, 5, CONFIG.colors.frosting);
     playSound('jump');
 }
@@ -323,7 +357,12 @@ function gameLoop(now) {
 
 // Update Game State
 function update() {
-    if (!game.running) return;
+    updateJuice();
+    if (!game.running) {
+        // Let the death burst fly while the game-over screen is up
+        updateParticles();
+        return;
+    }
 
     game.frames++;
 
@@ -348,6 +387,7 @@ function update() {
         if (game.grace <= 0 && takeHit()) return;
         // Survived: bounce off the floor or ceiling
         game.cake.velocity = hitFloor ? CONFIG.cake.jump : 2;
+        setStretch(JUICE.bounceSquash);
     }
 
     // Spawn candles by distance travelled so spacing stays constant at any speed
@@ -600,6 +640,8 @@ function takeHit() {
     if (game.shield) {
         game.shield = false;
         game.grace = CONFIG.powerups.graceFrames;
+        addTrauma(JUICE.shieldTrauma);
+        setStretch(JUICE.bounceSquash);
         createParticles(CONFIG.cake.x, game.cake.y, 25, POWERUPS.shield.color);
         showToast('SHIELD POPPED!', POWERUPS.shield.color);
         playSound('shield');
@@ -630,6 +672,8 @@ function reviveCake() {
     game.cake.y = nextCandle ? (nextCandle.topHeight + nextCandle.bottomY) / 2 : CONFIG.canvas.height / 2;
     game.cake.velocity = CONFIG.cake.jump * 0.6;
     game.grace = CONFIG.powerups.graceFrames * 1.5;
+    addTrauma(JUICE.reviveTrauma);
+    setStretch(JUICE.reviveStretch);
 
     createParticles(CONFIG.cake.x, game.cake.y, 30, POWERUPS.revive.color);
     createParticles(CONFIG.cake.x, game.cake.y, 15, '#ffffff');
@@ -745,6 +789,39 @@ function updateBackground() {
     });
 }
 
+// Snap the cake to a stretch (or squash, if negative); the spring settles it
+function setStretch(amount) {
+    game.cake.stretch = amount;
+    game.cake.stretchVelocity = 0;
+}
+
+function addTrauma(amount) {
+    game.trauma = Math.min(1, game.trauma + amount);
+}
+
+// Advance the stretch spring and fade the screen shake (runs every step,
+// even after game over, so the death shake plays out)
+function updateJuice() {
+    const c = game.cake;
+    c.stretchVelocity += -JUICE.springStiffness * c.stretch - JUICE.springDamping * c.stretchVelocity;
+    c.stretch += c.stretchVelocity;
+    game.trauma = Math.max(0, game.trauma - JUICE.traumaDecay);
+}
+
+// Shift and tilt the playfield by the current shake. Smooth noise (a few
+// sine waves at odd frequencies) reads as a rumble rather than jitter.
+function applyShake(ctx) {
+    if (reduceMotion || game.trauma <= 0) return;
+    const amount = game.trauma * game.trauma;
+    const t = performance.now() / 1000;
+    const noise = (seed) => Math.sin(t * 47 + seed) * 0.6 + Math.sin(t * 83 + seed * 2.3) * 0.4;
+    const cx = CONFIG.canvas.width / 2;
+    const cy = CONFIG.canvas.height / 2;
+    ctx.translate(cx + JUICE.maxShake * amount * noise(1), cy + JUICE.maxShake * amount * noise(7));
+    ctx.rotate(JUICE.maxShakeTilt * amount * noise(13) * Math.PI / 180);
+    ctx.translate(-cx, -cy);
+}
+
 // Render Game
 function render() {
     const ctx = game.ctx;
@@ -761,6 +838,10 @@ function render() {
     gradient.addColorStop(1, CONFIG.colors.background[1]);
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, CONFIG.canvas.width, CONFIG.canvas.height);
+
+    // Everything in the playfield shakes; the HUD drawn after it stays put
+    ctx.save();
+    applyShake(ctx);
 
     // Draw stars
     game.background.stars.forEach(star => {
@@ -822,6 +903,10 @@ function render() {
     // Draw cake
     if (game.running) {
         drawCake(ctx);
+    }
+    ctx.restore();
+
+    if (game.running) {
         drawPowerupHud(ctx);
     }
 
@@ -978,6 +1063,10 @@ function drawCake(ctx) {
     if (game.effects.shrink) {
         ctx.scale(CONFIG.powerups.shrinkScale, CONFIG.powerups.shrinkScale);
     }
+    // Squash and stretch (visual only: the hitbox doesn't change). Width
+    // shrinks as height grows so the cake keeps its volume.
+    const stretchY = 1 + game.cake.stretch;
+    ctx.scale(1 / stretchY, stretchY);
     if (game.effects.ghost) {
         ctx.globalAlpha = 0.55;
     } else if (game.grace > 0 && Math.floor(game.frames / 5) % 2) {
@@ -1010,7 +1099,8 @@ function drawCandle(ctx, candle) {
     ctx.save();
     ctx.translate(x, candle.topHeight - zone);
     ctx.scale(1, -1);
-    drawCandleStick(ctx, width, candle.topHeight - zone, candle.flicker, lit);
+    // Reaches past the top edge so a screen shake never shows a gap
+    drawCandleStick(ctx, width, candle.topHeight - zone + JUICE.edgeBleed, candle.flicker, lit);
     ctx.restore();
 
     // Standing candle
@@ -1029,7 +1119,9 @@ function drawFloor(ctx) {
     floor.addColorStop(0, '#2e2148');
     floor.addColorStop(1, '#1b1433');
     ctx.fillStyle = floor;
-    ctx.fillRect(0, y, CONFIG.canvas.width, h);
+    // Reaches past the screen edges so a screen shake never shows a gap
+    const bleed = JUICE.edgeBleed;
+    ctx.fillRect(-bleed, y, CONFIG.canvas.width + bleed * 2, h + bleed);
 
     // Edge highlight
     ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
@@ -1138,6 +1230,7 @@ function drawTeardrop(ctx, cx, baseY, w, h) {
 function gameOver() {
     game.running = false;
     game.toasts = [];
+    addTrauma(JUICE.deathTrauma);
 
     // Update high score
     if (game.score > game.highScore) {
@@ -1146,10 +1239,12 @@ function gameOver() {
         updateHighScoreDisplay();
     }
 
-    // Show game over screen
+    // Show the game over screen once the death burst and shake have played
     document.getElementById('finalScore').textContent = game.score;
     document.getElementById('finalHighScore').textContent = game.highScore;
-    document.getElementById('gameOverScreen').classList.add('active');
+    setTimeout(() => {
+        document.getElementById('gameOverScreen').classList.add('active');
+    }, JUICE.gameOverDelayMs);
 
     // Create explosion particles
     createParticles(CONFIG.cake.x, game.cake.y, 30, CONFIG.colors.cake);
