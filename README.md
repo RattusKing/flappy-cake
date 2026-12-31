@@ -5,7 +5,7 @@ A cute, professional 2D browser game where you guide a kawaii cake through candl
 ## Features
 
 - ✨ Smooth physics and controls
-- 🎨 Neon cyberpunk aesthetic with colorful background
+- 🌄 Scrolling parallax backgrounds (hills, a skyline of giant cakes, aurora, stars) that change theme every 10 points
 - 🍰 Adorable 3D-rendered cake character (made in Blender)
 - 🕯️ Striped 3D candle obstacles with live flames
 - 💫 Particle effects, squash-and-stretch and screen shake (turned off when your device asks for reduced motion)

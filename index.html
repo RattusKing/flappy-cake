@@ -12,6 +12,9 @@
             margin: 0;
             padding: 0;
             box-sizing: border-box;
+            /* No grey/blue flash when tapping on phones */
+            -webkit-tap-highlight-color: transparent;
+            -webkit-touch-callout: none;
         }
 
         html, body {
@@ -92,84 +95,250 @@
             display: flex;
         }
 
-        h1 {
-            font-size: 14cqw;
-            line-height: 1.05;
+        /* ---------- Start screen ---------- */
+        #startScreen {
+            justify-content: space-between;
+            height: 100%;
+            padding: 13cqw 6cqw 9cqw;
+        }
+
+        .logo {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            line-height: 0.9;
+            transform: rotate(-4deg);
+            animation: logoFloat 3.2s ease-in-out infinite;
+        }
+
+        .logo-top {
+            font-size: 9cqw;
             font-weight: 700;
-            color: #fff;
-            text-shadow: 0 0 20px #ff6b9d,
-                         0 0 40px #ff6b9d,
-                         0 4px 8px rgba(0, 0, 0, 0.3);
-            margin-bottom: 4cqw;
-            animation: glow 2s ease-in-out infinite;
-            letter-spacing: 0.03em;
+            letter-spacing: 0.22em;
+            margin-right: -0.22em;
+            color: #ffd166;
+            text-shadow: 0 0.5cqw 0 #e8963a,
+                         0 1cqw 0 #b8652a,
+                         0 2cqw 3cqw rgba(0, 0, 0, 0.35);
         }
 
-        @keyframes glow {
-            0%, 100% {
-                text-shadow: 0 0 20px #ff6b9d,
-                             0 0 40px #ff6b9d,
-                             0 4px 8px rgba(0, 0, 0, 0.3);
-            }
-            50% {
-                text-shadow: 0 0 30px #ff6b9d,
-                             0 0 60px #ff6b9d,
-                             0 0 80px #ff6b9d,
-                             0 4px 8px rgba(0, 0, 0, 0.3);
-            }
+        .logo-main {
+            font-size: 27cqw;
+            font-weight: 700;
+            letter-spacing: 0.02em;
+            color: #fff7fb;
+            text-shadow: 0 0.6cqw 0 #ffc2d8,
+                         0 1.2cqw 0 #ff7aa8,
+                         0 1.8cqw 0 #ff5a92,
+                         0 2.4cqw 0 #d63d76,
+                         0 3cqw 0 #a82d5d,
+                         0 5cqw 5cqw rgba(0, 0, 0, 0.4),
+                         0 0 12cqw rgba(255, 107, 157, 0.55);
         }
 
-        .subtitle {
-            font-size: 5cqw;
-            font-weight: 400;
-            color: #feca57;
-            margin-bottom: 6cqw;
-            text-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+        @keyframes logoFloat {
+            0%, 100% { transform: rotate(-4deg) translateY(0); }
+            50% { transform: rotate(-2.5deg) translateY(-1.5cqw); }
         }
 
-        button {
-            font-family: inherit;
-            font-size: 5cqw;
+        /* Empty space where the canvas draws the hopping cake */
+        .cake-spot {
+            flex: 1;
+            width: 30cqw;
+            min-height: 20cqw;
+        }
+
+        .start-bottom {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 4.5cqw;
+        }
+
+        .hint {
+            font-size: 3.9cqw;
             font-weight: 600;
-            padding: 3.5cqw 10cqw;
-            background: linear-gradient(135deg, #ff6b9d 0%, #c44569 100%);
-            color: white;
+            color: rgba(255, 255, 255, 0.85);
+            text-shadow: 0 0.4cqw 1.5cqw rgba(0, 0, 0, 0.4);
+        }
+
+        .key {
+            display: inline-block;
+            padding: 0.6cqw 2.2cqw;
+            margin: 0 0.6cqw;
+            border-radius: 1.6cqw;
+            background: rgba(255, 255, 255, 0.16);
+            box-shadow: 0 0.6cqw 0 rgba(0, 0, 0, 0.25);
+            color: #fff;
+        }
+
+        .pill {
+            font-size: 3.6cqw;
+            font-weight: 600;
+            letter-spacing: 0.08em;
+            color: #ffd166;
+            padding: 1.4cqw 4cqw;
+            border-radius: 100cqw;
+            background: rgba(10, 8, 30, 0.4);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+        }
+
+        .pill span {
+            color: #fff;
+            margin-left: 1.2cqw;
+        }
+
+        [hidden] {
+            display: none !important;
+        }
+
+        /* ---------- Buttons ---------- */
+        .play-button {
+            font-family: inherit;
+            font-size: 7cqw;
+            font-weight: 700;
+            letter-spacing: 0.06em;
+            color: #fff;
+            display: inline-flex;
+            align-items: center;
+            gap: 3cqw;
+            padding: 3.4cqw 11cqw 3.4cqw 9cqw;
             border: none;
             border-radius: 100cqw;
             cursor: pointer;
-            box-shadow: 0 8px 24px rgba(255, 107, 157, 0.5),
-                        0 0 0 1px rgba(255, 255, 255, 0.1) inset;
-            transition: all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
-            position: relative;
-            overflow: hidden;
-            letter-spacing: 0.02em;
-            -webkit-tap-highlight-color: transparent;
+            background: linear-gradient(180deg, #ff9cc2 0%, #ff5c96 55%, #f0437f 100%);
+            text-shadow: 0 0.4cqw 0 rgba(150, 20, 70, 0.45);
+            box-shadow: inset 0 0.8cqw 0 rgba(255, 255, 255, 0.45),
+                        inset 0 -0.8cqw 0 rgba(160, 25, 80, 0.35),
+                        0 1.8cqw 0 #b52a62,
+                        0 3.6cqw 5cqw rgba(0, 0, 0, 0.35);
+            transition: transform 0.12s ease, box-shadow 0.12s ease;
+            animation: buttonPulse 1.6s ease-in-out infinite;
         }
 
-        button::before {
-            content: '';
-            position: absolute;
-            top: 0;
-            left: -100%;
+        .play-icon {
+            width: 0;
+            height: 0;
+            border-top: 2.6cqw solid transparent;
+            border-bottom: 2.6cqw solid transparent;
+            border-left: 4cqw solid #fff;
+            filter: drop-shadow(0 0.4cqw 0 rgba(150, 20, 70, 0.45));
+        }
+
+        @keyframes buttonPulse {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.05); }
+        }
+
+        .play-button:hover {
+            filter: brightness(1.06);
+        }
+
+        .play-button:active {
+            animation: none;
+            transform: translateY(1.4cqw);
+            box-shadow: inset 0 0.8cqw 0 rgba(255, 255, 255, 0.45),
+                        inset 0 -0.8cqw 0 rgba(160, 25, 80, 0.35),
+                        0 0.4cqw 0 #b52a62,
+                        0 1.5cqw 3cqw rgba(0, 0, 0, 0.35);
+        }
+
+        .play-button:focus-visible {
+            outline: 0.8cqw solid #ffd166;
+            outline-offset: 1.2cqw;
+        }
+
+        /* ---------- Game over card ---------- */
+        .panel {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: 80cqw;
+            padding: 7cqw 6cqw 8cqw;
+            border-radius: 7cqw;
+            background: rgba(16, 12, 38, 0.72);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            box-shadow: 0 4cqw 10cqw rgba(0, 0, 0, 0.45);
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            animation: panelIn 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+
+        @keyframes panelIn {
+            from { opacity: 0; transform: translateY(8cqw) scale(0.9); }
+            to { opacity: 1; transform: none; }
+        }
+
+        .over-title {
+            font-size: 11cqw;
+            font-weight: 700;
+            line-height: 1;
+            color: #fff7fb;
+            letter-spacing: 0.03em;
+            text-shadow: 0 0.6cqw 0 #ff7aa8,
+                         0 1.2cqw 0 #d63d76,
+                         0 2.5cqw 3cqw rgba(0, 0, 0, 0.4);
+        }
+
+        .new-best {
+            margin-top: 4cqw;
+            font-size: 3.8cqw;
+            font-weight: 700;
+            letter-spacing: 0.12em;
+            color: #3a2400;
+            background: linear-gradient(180deg, #ffe08a, #ffb938);
+            padding: 1.2cqw 4cqw;
+            border-radius: 100cqw;
+            box-shadow: 0 0.8cqw 0 #c97f12;
+            animation: buttonPulse 1s ease-in-out infinite;
+        }
+
+        .stats {
+            display: flex;
+            gap: 4cqw;
+            margin: 6cqw 0 7cqw;
             width: 100%;
-            height: 100%;
-            background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.3), transparent);
-            transition: left 0.5s;
         }
 
-        button:hover::before {
-            left: 100%;
+        .stat {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 3cqw 0;
+            border-radius: 4cqw;
+            background: rgba(255, 255, 255, 0.07);
         }
 
-        button:hover {
-            transform: translateY(-4px) scale(1.05);
-            box-shadow: 0 12px 32px rgba(255, 107, 157, 0.6),
-                        0 0 0 1px rgba(255, 255, 255, 0.2) inset;
+        .stat-label {
+            font-size: 3.4cqw;
+            font-weight: 600;
+            letter-spacing: 0.14em;
+            color: rgba(255, 255, 255, 0.65);
         }
 
-        button:active {
-            transform: translateY(-2px) scale(1.02);
-            transition: all 0.1s;
+        .stat-value {
+            font-size: 12cqw;
+            font-weight: 700;
+            line-height: 1.1;
+            color: #fff;
+            font-variant-numeric: tabular-nums;
+            text-shadow: 0 0 5cqw rgba(254, 202, 87, 0.5);
+        }
+
+        .play-button.small {
+            font-size: 5.6cqw;
+            padding: 3cqw 9cqw 3cqw 7.5cqw;
+        }
+
+        /* ---------- In-game HUD ---------- */
+        #score, #highScore {
+            transition: opacity 0.3s;
+        }
+
+        #gameContainer:not(.playing) #score,
+        #gameContainer:not(.playing) #highScore {
+            opacity: 0;
         }
 
         #score {
@@ -210,28 +379,6 @@
             -webkit-backdrop-filter: blur(10px);
         }
 
-        .final-score {
-            font-size: 7cqw;
-            font-weight: 600;
-            color: #fff;
-            margin: 2.5cqw 0;
-            text-shadow: 0 0 15px #feca57,
-                         0 2px 4px rgba(0, 0, 0, 0.3);
-        }
-
-        .final-score + button {
-            margin-top: 3cqw;
-        }
-
-        .instructions {
-            font-size: 3.75cqw;
-            font-weight: 400;
-            color: #48dbfb;
-            margin-top: 5cqw;
-            text-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
-            opacity: 0.9;
-        }
-
         /* Edge-to-edge on phones */
         @media (max-width: 520px) {
             body {
@@ -252,17 +399,34 @@
 
         <div class="ui-overlay">
             <div id="startScreen" class="screen active">
-                <h1>🍰 FLAPPY CAKE 🍰</h1>
-                <p class="subtitle">Navigate through the candles!</p>
-                <button id="startButton">START GAME</button>
-                <p class="instructions">Click, tap or press SPACE to flap</p>
+                <h1 class="logo" aria-label="Flappy Cake">
+                    <span class="logo-top">FLAPPY</span>
+                    <span class="logo-main">CAKE</span>
+                </h1>
+                <div class="cake-spot" aria-hidden="true"></div>
+                <div class="start-bottom">
+                    <button id="startButton" class="play-button"><span class="play-icon"></span>PLAY</button>
+                    <p class="hint"><span class="key">Tap</span> or <span class="key">Space</span> to flap</p>
+                    <p id="startBestLine" class="pill" hidden>BEST<span id="startBest">0</span></p>
+                </div>
             </div>
 
             <div id="gameOverScreen" class="screen">
-                <h1>GAME OVER</h1>
-                <p class="final-score">Score: <span id="finalScore">0</span></p>
-                <p class="final-score">Best: <span id="finalHighScore">0</span></p>
-                <button id="restartButton">PLAY AGAIN</button>
+                <div class="panel">
+                    <h2 class="over-title">GAME OVER</h2>
+                    <div id="newBest" class="new-best" hidden>NEW BEST!</div>
+                    <div class="stats">
+                        <div class="stat">
+                            <span class="stat-label">SCORE</span>
+                            <span id="finalScore" class="stat-value">0</span>
+                        </div>
+                        <div class="stat">
+                            <span class="stat-label">BEST</span>
+                            <span id="finalHighScore" class="stat-value">0</span>
+                        </div>
+                    </div>
+                    <button id="restartButton" class="play-button small"><span class="play-icon"></span>PLAY AGAIN</button>
+                </div>
             </div>
         </div>
 
