@@ -11,7 +11,11 @@ const CONFIG = {
         size: 40,
         gravity: 0.6,
         jump: -10,
-        maxVelocity: 12
+        maxVelocity: 12,
+        // Hit shape: [x, y, radius] circles in the cake's own (rotating) frame,
+        // in units of the 40px sprite. They cover the body a pixel inside the
+        // art and leave out the cherry, so grazes go the player's way.
+        hitCircles: [[-9, -6, 10], [9, -6, 10], [-9, 9, 10], [9, 9, 10]]
     },
     candles: {
         width: 60,
@@ -22,7 +26,13 @@ const CONFIG = {
         maxHeight: 350,
         // Space between the wax and the edge of the gap, occupied by the wick
         // and flame. Touching the flame counts as a hit.
-        flameZone: 30
+        flameZone: 30,
+        // The oval wax rim bulging past the end of the wax, as circles on the
+        // wax end: [offset from the candle's centre line, radius]
+        rimHit: [[0, 9], [-15, 8], [15, 8], [-24, 5], [24, 5]],
+        // Flame circles: [distance from the wax end toward the gap, radius],
+        // one for the round body of the flame and one for its tip
+        flameHit: [[17, 9], [27, 3]]
     },
     powerups: {
         radius: 16,
@@ -140,7 +150,7 @@ function init() {
     });
 
     // Start animation loop
-    gameLoop();
+    requestAnimationFrame(gameLoop);
 }
 
 // Resize Canvas
@@ -233,8 +243,24 @@ function jump() {
 }
 
 // Game Loop
-function gameLoop() {
-    update();
+// Physics runs in fixed 60 Hz steps so the game plays the same speed on
+// 60, 120 and 144 Hz screens
+const STEP_MS = 1000 / 60;
+let lastFrameTime = null;
+let stepAccumulator = 0;
+
+function gameLoop(now) {
+    if (lastFrameTime !== null) {
+        // Cap the catch-up after a stall (e.g. a background tab)
+        stepAccumulator += Math.min(now - lastFrameTime, 250);
+    }
+    lastFrameTime = now;
+    // The 1ms slack absorbs timer jitter so a 60 Hz screen gets exactly one
+    // step per frame instead of an occasional 0 or 2
+    while (stepAccumulator >= STEP_MS - 1) {
+        update();
+        stepAccumulator -= STEP_MS;
+    }
     render();
     requestAnimationFrame(gameLoop);
 }
@@ -566,26 +592,46 @@ function updateToasts() {
     }
 }
 
+function circleHitsRect(cx, cy, r, left, top, right, bottom) {
+    const nx = Math.max(left, Math.min(cx, right));
+    const ny = Math.max(top, Math.min(cy, bottom));
+    return (cx - nx) ** 2 + (cy - ny) ** 2 < r * r;
+}
+
+// The cake's hit circles in world space, following its tilt and size
+function cakeHitCircles() {
+    const scale = (game.effects.shrink ? CONFIG.powerups.shrinkScale : 1) * CONFIG.cake.size / 40;
+    const angle = game.cake.rotation * Math.PI / 180;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    return CONFIG.cake.hitCircles.map(([x, y, r]) => ({
+        x: CONFIG.cake.x + (x * cos - y * sin) * scale,
+        y: game.cake.y + (x * sin + y * cos) * scale,
+        r: r * scale
+    }));
+}
+
 // Check Collision
+// Each candle is its wax body plus circles tracing the rim and flame, so the
+// empty space beside the flame is safe.
 function checkCollision(candle) {
-    const half = cakeHalf();
-    const cakeLeft = CONFIG.cake.x - half;
-    const cakeRight = CONFIG.cake.x + half;
-    const cakeTop = game.cake.y - half;
-    const cakeBottom = game.cake.y + half;
+    const C = CONFIG.candles;
+    const left = candle.x;
+    const right = candle.x + C.width;
+    if (CONFIG.cake.x + cakeHalf() * 1.5 < left || CONFIG.cake.x - cakeHalf() * 1.5 > right) return false;
 
-    const candleLeft = candle.x;
-    const candleRight = candle.x + CONFIG.candles.width;
+    const topEnd = candle.topHeight - C.flameZone;
+    const bottomEnd = candle.bottomY + C.flameZone;
+    const mid = left + C.width / 2;
+    const blobs = [];
+    C.rimHit.forEach(([dx, r]) => blobs.push([mid + dx, topEnd, r], [mid + dx, bottomEnd, r]));
+    C.flameHit.forEach(([dy, r]) => blobs.push([mid, topEnd + dy, r], [mid, bottomEnd - dy, r]));
 
-    // Check if cake is in candle's x range
-    if (cakeRight > candleLeft && cakeLeft < candleRight) {
-        // Check if cake hits top or bottom candle
-        if (cakeTop < candle.topHeight || cakeBottom > candle.bottomY) {
-            return true;
-        }
-    }
-
-    return false;
+    return cakeHitCircles().some(c =>
+        circleHitsRect(c.x, c.y, c.r, left, -Infinity, right, topEnd) ||
+        circleHitsRect(c.x, c.y, c.r, left, bottomEnd, right, Infinity) ||
+        blobs.some(([x, y, r]) => Math.hypot(c.x - x, c.y - y) < c.r + r)
+    );
 }
 
 // Create Particles
