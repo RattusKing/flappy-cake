@@ -186,10 +186,10 @@ const game = {
     grace: 0,
     pendingSnuff: 0,
     toasts: [],
-    background: {
-        stars: [],
-        bokeh: []
-    }
+    // 'start', 'playing' or 'over'
+    screen: 'start',
+    // Steps since the page loaded (keeps running between games)
+    ticks: 0
 };
 
 // Y coordinate of the floor surface
@@ -221,9 +221,22 @@ function init() {
     document.getElementById('restartButton').addEventListener('click', startGame);
 
     document.addEventListener('keydown', (e) => {
-        if (e.code === 'Space' && game.running) {
+        if (e.code !== 'Space' && e.code !== 'Enter') return;
+        if (game.running) {
+            if (e.code === 'Space') {
+                e.preventDefault();
+                jump();
+            }
+            return;
+        }
+        // Space or Enter also presses Play. On the game-over screen, wait a
+        // moment so a last panicked flap doesn't restart straight away.
+        const ready = game.screen === 'start' ||
+            (document.getElementById('gameOverScreen').classList.contains('active') &&
+             performance.now() - screenShownAt > 400);
+        if (ready && !e.repeat) {
             e.preventDefault();
-            jump();
+            startGame();
         }
     });
 
@@ -234,6 +247,12 @@ function init() {
             jump();
         }
     });
+
+    // Put the start-screen cake on its spot once the web font has laid out
+    placeAttractCake();
+    game.cake.y = attract.y;
+    if (document.fonts) document.fonts.ready.then(placeAttractCake);
+    window.addEventListener('resize', placeAttractCake);
 
     // Start animation loop
     requestAnimationFrame(gameLoop);
@@ -259,24 +278,120 @@ function resizeCanvas() {
     game.scale.y = height / CONFIG.canvas.height;
 }
 
-// Initialize Background Elements
+// Background
+// A parallax landscape: sky, stars, moon, aurora ribbons, far frosting hills,
+// a skyline of giant cakes, near hills with sprinkles, and drifting bokeh.
+// It scrolls with the game and moves to the next theme every 10 points.
+const THEMES = [
+    { // Midnight
+        sky: ['#14122b', '#2b2456'], glow: '#ff6b9d', stars: 1, moon: '#fff1d6',
+        aurora: ['#ff6b9d', '#48dbfb'], auroraAlpha: 0.1,
+        far: '#2c2558', mid: '#221c47', near: '#1a1538', lights: '#ffd28a'
+    },
+    { // Sunset
+        sky: ['#2a1745', '#ff8a5c'], glow: '#ffb46b', stars: 0.2, moon: '#ffe3a3',
+        aurora: ['#ffd166', '#ff6b9d'], auroraAlpha: 0.08,
+        far: '#8a3f73', mid: '#62295f', near: '#3e1b4a', lights: '#ffe9a8'
+    },
+    { // Mint
+        sky: ['#0b2531', '#1f8a85'], glow: '#7dffd8', stars: 0.5, moon: '#e6fff7',
+        aurora: ['#7dffd8', '#a29bfe'], auroraAlpha: 0.14,
+        far: '#1a5a61', mid: '#12434c', near: '#0b2e38', lights: '#fff3b0'
+    },
+    { // Aurora
+        sky: ['#060a1d', '#172650'], glow: '#55efc4', stars: 1, moon: '#dff9ff',
+        aurora: ['#55efc4', '#a29bfe'], auroraAlpha: 0.34,
+        far: '#1d2c56', mid: '#142145', near: '#0c1633', lights: '#b8fff0'
+    },
+    { // Cotton candy
+        sky: ['#3a2270', '#e27ab2'], glow: '#ffc2e2', stars: 0.35, moon: '#ffffff',
+        aurora: ['#ffffff', '#ffc2e2'], auroraAlpha: 0.12,
+        far: '#93509a', mid: '#6d3a84', near: '#4a2766', lights: '#fff0f8'
+    }
+];
+const THEME_POINTS = 10;         // score between theme changes
+const THEME_FADE_STEPS = 150;    // cross-fade length (2.5s)
+const IDLE_THEME_STEPS = 60 * 7; // the start screen cycles themes on its own
+const SPRINKLE_COLORS = ['#ff6b9d', '#feca57', '#48dbfb', '#55efc4', '#ffffff'];
+
+const bg = {
+    from: 0, to: 0, fade: 1, idle: 0,
+    scroll: 0, speed: 1,
+    stars: [], bokeh: [], cakes: [], sprinkles: [],
+    theme: null
+};
+
+function hexToRgb(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    return [n >> 16, (n >> 8) & 255, n & 255];
+}
+THEMES.forEach(t => {
+    t.rgb = {};
+    Object.keys(t).forEach(k => {
+        if (typeof t[k] === 'string') t.rgb[k] = hexToRgb(t[k]);
+        else if (Array.isArray(t[k])) t.rgb[k] = t[k].map(hexToRgb);
+    });
+});
+
+function mixRgb(a, b, t) {
+    return `rgb(${Math.round(a[0] + (b[0] - a[0]) * t)}, ${Math.round(a[1] + (b[1] - a[1]) * t)}, ${Math.round(a[2] + (b[2] - a[2]) * t)})`;
+}
+function withAlpha(rgbString, alpha) {
+    return rgbString.replace('rgb(', 'rgba(').replace(')', `, ${alpha})`);
+}
+
+// The theme of the moment, part-way through a cross-fade if one is running
+function currentTheme() {
+    const a = THEMES[bg.from].rgb;
+    const b = THEMES[bg.to].rgb;
+    const t = bg.fade * bg.fade * (3 - 2 * bg.fade); // smoothstep
+    const out = {};
+    Object.keys(a).forEach(k => {
+        out[k] = Array.isArray(a[k][0]) ? a[k].map((c, i) => mixRgb(c, b[k][i], t)) : mixRgb(a[k], b[k], t);
+    });
+    const A = THEMES[bg.from], B = THEMES[bg.to];
+    out.stars = A.stars + (B.stars - A.stars) * t;
+    out.auroraAlpha = A.auroraAlpha + (B.auroraAlpha - A.auroraAlpha) * t;
+    return out;
+}
+
+function setTheme(index) {
+    index %= THEMES.length;
+    if (index === bg.to) return;
+    // Start the new fade from wherever the old one had got to
+    if (bg.fade < 0.5) bg.to = bg.from;
+    bg.from = bg.to;
+    bg.to = index;
+    bg.fade = 0;
+}
+
+// Wrap x into [-margin, width + margin) for a layer scrolled by `offset`
+function wrapX(x, offset, period) {
+    return ((x - offset) % period + period) % period;
+}
+
 function initBackground() {
-    // Create stars
-    for (let i = 0; i < 100; i++) {
-        game.background.stars.push({
-            x: Math.random() * CONFIG.canvas.width,
-            y: Math.random() * CONFIG.canvas.height,
-            size: Math.random() * 2,
-            brightness: Math.random()
+    const W = CONFIG.canvas.width;
+    const H = CONFIG.canvas.height;
+
+    // Stars in three depths
+    for (let i = 0; i < 110; i++) {
+        bg.stars.push({
+            x: Math.random() * W,
+            y: Math.random() * H * 0.75,
+            size: Math.random() * 1.8 + 0.4,
+            depth: [0.02, 0.04, 0.07][i % 3],
+            brightness: Math.random(),
+            twinkle: Math.random() * Math.PI * 2
         });
     }
 
-    // Create soft out-of-focus lights that drift upward
+    // Soft out-of-focus lights that drift upward
     const bokehColors = [CONFIG.colors.cake, CONFIG.colors.frosting, CONFIG.colors.neon[0], '#ffffff'];
     for (let i = 0; i < 14; i++) {
-        game.background.bokeh.push({
-            x: Math.random() * CONFIG.canvas.width,
-            y: Math.random() * CONFIG.canvas.height,
+        bg.bokeh.push({
+            x: Math.random() * W,
+            y: Math.random() * H,
             radius: Math.random() * 14 + 8,
             alpha: Math.random() * 0.09 + 0.05,
             speed: Math.random() * 0.25 + 0.12,
@@ -284,7 +399,267 @@ function initBackground() {
             color: bokehColors[Math.floor(Math.random() * bokehColors.length)]
         });
     }
+
+    // A strip of giant tiered cakes for the skyline; it repeats every SKYLINE px
+    let x = 20;
+    while (x < SKYLINE - 60) {
+        const tiers = [];
+        let w = 50 + Math.random() * 50;
+        const count = 1 + Math.floor(Math.random() * 3);
+        for (let t = 0; t < count; t++) {
+            const drips = [];
+            for (let d = 0; d < Math.floor(w / 9); d++) drips.push(3 + Math.random() * 8);
+            tiers.push({ w, h: 22 + Math.random() * 22, drips });
+            w *= 0.62 + Math.random() * 0.12;
+        }
+        bg.cakes.push({ x, tiers, candles: 1 + Math.floor(Math.random() * 3), phase: Math.random() * 10 });
+        x += tiers[0].w + 18 + Math.random() * 40;
+    }
+
+    // Sprinkles scattered over the near hills; they repeat every NEAR_PERIOD px
+    for (let i = 0; i < 40; i++) {
+        bg.sprinkles.push({
+            x: Math.random() * NEAR_PERIOD,
+            depth: 6 + Math.random() * 40,
+            angle: Math.random() * Math.PI,
+            color: SPRINKLE_COLORS[i % SPRINKLE_COLORS.length]
+        });
+    }
 }
+
+const SKYLINE = 900;
+const NEAR_PERIOD = 720;
+
+// Height of the hill lines: a few sine waves whose periods divide the layer's
+// repeat length, so the layer tiles seamlessly
+function farHill(x) {
+    const k = Math.PI * 2 / 960;
+    return 455 - Math.sin(x * k * 2 + 1) * 34 - Math.sin(x * k * 5 + 2) * 14 - Math.sin(x * k * 9) * 5;
+}
+function nearHill(x) {
+    const k = Math.PI * 2 / NEAR_PERIOD;
+    return 570 - Math.sin(x * k * 2 + 0.5) * 18 - Math.sin(x * k * 5 + 3) * 9;
+}
+
+function updateBackground() {
+    // Scroll with the candles while playing, drift gently otherwise
+    const target = game.running && game.hasStarted ? getDifficulty().speed * speedMultiplier() : 0.8;
+    bg.speed += (target - bg.speed) * 0.05;
+    bg.scroll += bg.speed;
+
+    // Themes: by score while playing, on a timer on the start screen
+    if (game.running) {
+        setTheme(Math.floor(game.score / THEME_POINTS));
+    } else if (game.screen === 'start' && ++bg.idle >= IDLE_THEME_STEPS) {
+        bg.idle = 0;
+        setTheme(bg.to + 1);
+    }
+    bg.fade = Math.min(1, bg.fade + 1 / THEME_FADE_STEPS);
+
+    bg.stars.forEach(star => { star.twinkle += 0.03 + star.depth * 0.5; });
+
+    // Float bokeh lights upward with a gentle sideways wobble
+    bg.bokeh.forEach(light => {
+        light.y -= light.speed;
+        light.drift += 0.01;
+        light.x += Math.sin(light.drift) * 0.15;
+        if (light.y + light.radius < 0) {
+            light.y = CONFIG.canvas.height + light.radius;
+            light.x = Math.random() * CONFIG.canvas.width;
+        }
+    });
+}
+
+// Sky gradient and horizon glow (drawn before the screen-shake transform)
+function drawSky(ctx, theme) {
+    const W = CONFIG.canvas.width;
+    const H = CONFIG.canvas.height;
+    const sky = ctx.createLinearGradient(0, 0, 0, H);
+    sky.addColorStop(0, theme.sky[0]);
+    sky.addColorStop(1, theme.sky[1]);
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, W, H);
+
+    const glow = ctx.createRadialGradient(W / 2, H * 0.78, 10, W / 2, H * 0.78, W * 0.9);
+    glow.addColorStop(0, withAlpha(theme.glow, 0.28));
+    glow.addColorStop(1, withAlpha(theme.glow, 0));
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, W, H);
+}
+
+// Everything between the sky and the candles
+function drawScenery(ctx, theme) {
+    const W = CONFIG.canvas.width;
+    const bleed = JUICE.edgeBleed;
+    const t = performance.now() / 1000;
+    const span = W + bleed * 2;
+
+    // Stars
+    if (theme.stars > 0.01) {
+        bg.stars.forEach(star => {
+            const x = wrapX(star.x, bg.scroll * star.depth, span) - bleed;
+            const a = (0.35 + 0.65 * (0.5 + 0.5 * Math.sin(star.twinkle))) * star.brightness * theme.stars;
+            ctx.fillStyle = `rgba(255, 255, 255, ${a})`;
+            ctx.fillRect(x, star.y, star.size, star.size);
+        });
+    }
+
+    // Moon with a soft halo
+    const mx = 395, my = 282;
+    const halo = ctx.createRadialGradient(mx, my, 10, mx, my, 110);
+    halo.addColorStop(0, withAlpha(theme.moon, 0.35));
+    halo.addColorStop(1, withAlpha(theme.moon, 0));
+    ctx.fillStyle = halo;
+    ctx.fillRect(mx - 110, my - 110, 220, 220);
+    ctx.fillStyle = theme.moon;
+    ctx.beginPath();
+    ctx.arc(mx, my, 26, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.06)';
+    [[-8, -6, 6], [9, 5, 4], [-3, 11, 3]].forEach(([dx, dy, r]) => {
+        ctx.beginPath();
+        ctx.arc(mx + dx, my + dy, r, 0, Math.PI * 2);
+        ctx.fill();
+    });
+
+    // Aurora ribbons swaying across the sky
+    if (theme.auroraAlpha > 0.01) {
+        theme.aurora.forEach((color, i) => {
+            const base = 170 + i * 70;
+            const grad = ctx.createLinearGradient(0, base - 70, 0, base + 40);
+            grad.addColorStop(0, withAlpha(color, 0));
+            grad.addColorStop(0.6, withAlpha(color, theme.auroraAlpha));
+            grad.addColorStop(1, withAlpha(color, 0));
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            const off = bg.scroll * 0.03 + i * 200;
+            for (let x = -bleed; x <= W + bleed; x += 12) {
+                const y = base + Math.sin((x + off) * 0.011 + t * 0.45 + i) * 26 + Math.sin((x + off) * 0.027 + t * 0.8) * 9;
+                if (x === -bleed) ctx.moveTo(x, y - 70); else ctx.lineTo(x, y - 70);
+            }
+            for (let x = W + bleed; x >= -bleed; x -= 12) {
+                const y = base + Math.sin((x + off) * 0.011 + t * 0.45 + i) * 26 + Math.sin((x + off) * 0.027 + t * 0.8) * 9;
+                ctx.lineTo(x, y + 40);
+            }
+            ctx.closePath();
+            ctx.fill();
+        });
+    }
+
+    const bottom = groundY() + bleed;
+
+    // Far frosting hills
+    const farOff = bg.scroll * 0.12;
+    ctx.fillStyle = theme.far;
+    ctx.beginPath();
+    ctx.moveTo(-bleed, bottom);
+    for (let x = -bleed; x <= W + bleed; x += 8) ctx.lineTo(x, farHill(x + farOff));
+    ctx.lineTo(W + bleed, bottom);
+    ctx.closePath();
+    ctx.fill();
+
+    // Skyline of giant cakes with tiny candles
+    const skyOff = bg.scroll * 0.28;
+    const skyBase = 520;
+    bg.cakes.forEach(cake => {
+        const x0 = wrapX(cake.x, skyOff, SKYLINE) - 120;
+        if (x0 > W + bleed || x0 + cake.tiers[0].w < -bleed) return;
+        ctx.fillStyle = theme.mid;
+        let y = skyBase;
+        const cx = x0 + cake.tiers[0].w / 2;
+        cake.tiers.forEach(tier => {
+            y -= tier.h;
+            ctx.fillStyle = theme.mid;
+            roundTopRect(ctx, cx - tier.w / 2, y, tier.w, tier.h + 1, 6);
+            ctx.fill();
+            // Frosting along the top with drips running down
+            ctx.fillStyle = theme.far;
+            roundTopRect(ctx, cx - tier.w / 2, y, tier.w, 5, 5);
+            ctx.fill();
+            const step = tier.w / tier.drips.length;
+            tier.drips.forEach((len, d) => {
+                const dx = cx - tier.w / 2 + step * (d + 0.5);
+                ctx.fillRect(dx - 2.2, y + 4, 4.4, len - 2.2);
+                ctx.beginPath();
+                ctx.arc(dx, y + 2 + len, 2.2, 0, Math.PI * 2);
+                ctx.fill();
+            });
+        });
+        // Candles on the top tier, each with a flickering speck of light
+        const top = cake.tiers[cake.tiers.length - 1];
+        for (let c = 0; c < cake.candles; c++) {
+            const px = cx + (c - (cake.candles - 1) / 2) * Math.min(12, top.w / (cake.candles + 1));
+            ctx.fillStyle = theme.mid;
+            ctx.fillRect(px - 1.5, y - 10, 3, 10);
+            const flick = 0.75 + 0.25 * Math.sin(t * 9 + cake.phase + c * 2);
+            ctx.fillStyle = withAlpha(theme.lights, 0.9 * flick);
+            ctx.beginPath();
+            ctx.arc(px, y - 13, 2.2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = withAlpha(theme.lights, 0.18 * flick);
+            ctx.beginPath();
+            ctx.arc(px, y - 13, 7, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    });
+    ctx.fillStyle = theme.mid;
+    ctx.fillRect(-bleed, skyBase, W + bleed * 2, bottom - skyBase);
+
+    // Near hills with sprinkles
+    const nearOff = bg.scroll * 0.5;
+    ctx.fillStyle = theme.near;
+    ctx.beginPath();
+    ctx.moveTo(-bleed, bottom);
+    for (let x = -bleed; x <= W + bleed; x += 8) ctx.lineTo(x, nearHill(x + nearOff));
+    ctx.lineTo(W + bleed, bottom);
+    ctx.closePath();
+    ctx.fill();
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 2.5;
+    bg.sprinkles.forEach(sp => {
+        const x = wrapX(sp.x, nearOff, NEAR_PERIOD) - 120;
+        if (x < -bleed || x > W + bleed) return;
+        const y = nearHill(x + nearOff) + sp.depth;
+        if (y > groundY() - 3) return;
+        ctx.strokeStyle = sp.color;
+        ctx.globalAlpha = 0.55;
+        ctx.beginPath();
+        ctx.moveTo(x - Math.cos(sp.angle) * 3, y - Math.sin(sp.angle) * 3);
+        ctx.lineTo(x + Math.cos(sp.angle) * 3, y + Math.sin(sp.angle) * 3);
+        ctx.stroke();
+    });
+    ctx.globalAlpha = 1;
+
+    // Bokeh lights
+    bg.bokeh.forEach(light => {
+        const x = wrapX(light.x, bg.scroll * 0.4, span) - bleed;
+        const glow = ctx.createRadialGradient(x, light.y, 0, x, light.y, light.radius);
+        glow.addColorStop(0, light.color);
+        glow.addColorStop(0.7, light.color);
+        glow.addColorStop(1, light.color + '00');
+        ctx.globalAlpha = light.alpha;
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(x, light.y, light.radius, 0, Math.PI * 2);
+        ctx.fill();
+    });
+    ctx.globalAlpha = 1;
+}
+
+// Path helper: rectangle with rounded top corners
+function roundTopRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x, y + h);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h);
+    ctx.closePath();
+}
+
+// When the game-over screen appeared (for the keyboard restart delay)
+let screenShownAt = 0;
 
 // Start Game
 function startGame() {
@@ -294,6 +669,7 @@ function startGame() {
     }
 
     game.running = true;
+    game.screen = 'playing';
     game.hasStarted = false;
     game.score = 0;
     game.frames = 0;
@@ -316,9 +692,11 @@ function startGame() {
     game.pendingSnuff = 0;
     game.toasts = [];
 
-    // Hide screens
+    // Hide screens, show the in-game score
     document.getElementById('startScreen').classList.remove('active');
     document.getElementById('gameOverScreen').classList.remove('active');
+    document.getElementById('gameContainer').classList.add('playing');
+    document.activeElement && document.activeElement.blur && document.activeElement.blur();
 
     updateScoreDisplay();
 }
@@ -328,7 +706,6 @@ function jump() {
     game.hasStarted = true;
     game.cake.velocity = CONFIG.cake.jump;
     setStretch(JUICE.flapStretch);
-    createParticles(CONFIG.cake.x, game.cake.y, 5, CONFIG.colors.frosting);
     playSound('jump');
 }
 
@@ -357,8 +734,11 @@ function gameLoop(now) {
 
 // Update Game State
 function update() {
+    game.ticks++;
     updateJuice();
+    updateBackground();
     if (!game.running) {
+        if (game.screen === 'start') updateAttract();
         // Let the death burst fly while the game-over screen is up
         updateParticles();
         return;
@@ -440,9 +820,6 @@ function update() {
 
     // Update particles
     updateParticles();
-
-    // Update background
-    updateBackground();
 }
 
 // Get Difficulty Multipliers Based on Score
@@ -769,24 +1146,29 @@ function updateParticles() {
     }
 }
 
-// Update Background
-function updateBackground() {
-    // Twinkle stars
-    game.background.stars.forEach(star => {
-        star.brightness += (Math.random() - 0.5) * 0.1;
-        star.brightness = Math.max(0, Math.min(1, star.brightness));
-    });
+// Start screen: the cake hops on the spot marked by .cake-spot in the page
+const attract = { x: CONFIG.canvas.width / 2, y: 330 };
 
-    // Float bokeh lights upward with a gentle sideways wobble
-    game.background.bokeh.forEach(light => {
-        light.y -= light.speed;
-        light.drift += 0.01;
-        light.x += Math.sin(light.drift) * 0.15;
-        if (light.y + light.radius < 0) {
-            light.y = CONFIG.canvas.height + light.radius;
-            light.x = Math.random() * CONFIG.canvas.width;
-        }
-    });
+function placeAttractCake() {
+    const spot = document.querySelector('.cake-spot');
+    const rect = game.canvas.getBoundingClientRect();
+    if (!spot || !rect.width) return;
+    const r = spot.getBoundingClientRect();
+    attract.x = (r.left + r.width / 2 - rect.left) * CONFIG.canvas.width / rect.width;
+    attract.y = (r.top + r.height * 0.62 - rect.top) * CONFIG.canvas.height / rect.height;
+}
+
+function updateAttract() {
+    const c = game.cake;
+    if (game.ticks % 30 === 0) placeAttractCake();
+    c.velocity += 0.28;
+    c.y += c.velocity;
+    if (c.y >= attract.y) {
+        c.y = attract.y;
+        c.velocity = -5;
+        setStretch(JUICE.flapStretch * 0.8);
+    }
+    c.rotation = Math.min(Math.max(c.velocity * 2, -10), 12);
 }
 
 // Snap the cake to a stretch (or squash, if negative); the spring settles it
@@ -832,36 +1214,14 @@ function render() {
     // Clear canvas
     ctx.clearRect(0, 0, CONFIG.canvas.width, CONFIG.canvas.height);
 
-    // Draw background gradient
-    const gradient = ctx.createLinearGradient(0, 0, 0, CONFIG.canvas.height);
-    gradient.addColorStop(0, CONFIG.colors.background[0]);
-    gradient.addColorStop(1, CONFIG.colors.background[1]);
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, CONFIG.canvas.width, CONFIG.canvas.height);
+    const theme = currentTheme();
+    drawSky(ctx, theme);
 
     // Everything in the playfield shakes; the HUD drawn after it stays put
     ctx.save();
     applyShake(ctx);
 
-    // Draw stars
-    game.background.stars.forEach(star => {
-        ctx.fillStyle = `rgba(255, 255, 255, ${star.brightness})`;
-        ctx.fillRect(star.x, star.y, star.size, star.size);
-    });
-
-    // Draw bokeh lights
-    game.background.bokeh.forEach(light => {
-        const glow = ctx.createRadialGradient(light.x, light.y, 0, light.x, light.y, light.radius);
-        glow.addColorStop(0, light.color);
-        glow.addColorStop(0.7, light.color);
-        glow.addColorStop(1, light.color + '00');
-        ctx.globalAlpha = light.alpha;
-        ctx.fillStyle = glow;
-        ctx.beginPath();
-        ctx.arc(light.x, light.y, light.radius, 0, Math.PI * 2);
-        ctx.fill();
-    });
-    ctx.globalAlpha = 1;
+    drawScenery(ctx, theme);
 
     // Draw floor
     drawFloor(ctx);
@@ -900,9 +1260,11 @@ function render() {
         ctx.restore();
     });
 
-    // Draw cake
+    // Draw cake (hopping in the middle of the start screen)
     if (game.running) {
         drawCake(ctx);
+    } else if (game.screen === 'start') {
+        drawCake(ctx, attract.x, 1.9);
     }
     ctx.restore();
 
@@ -1038,9 +1400,10 @@ function drawToasts(ctx) {
 }
 
 // Draw Cake
-function drawCake(ctx) {
+function drawCake(ctx, x = CONFIG.cake.x, scale = 1) {
     ctx.save();
-    ctx.translate(CONFIG.cake.x, game.cake.y);
+    ctx.translate(x, game.cake.y);
+    ctx.scale(scale, scale);
 
     // Shield bubble (drawn unrotated so it stays round)
     if (game.shield) {
@@ -1074,7 +1437,7 @@ function drawCake(ctx) {
     }
 
     // Blink for a few frames every four seconds
-    const sprite = game.frames % 240 < 8 ? images.cakeBlink : images.cake;
+    const sprite = game.ticks % 240 < 8 ? images.cakeBlink : images.cake;
     const size = SPRITES.cake.size * CONFIG.cake.size / 40;
     ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
     ctx.shadowBlur = 10;
@@ -1122,6 +1485,24 @@ function drawFloor(ctx) {
     // Reaches past the screen edges so a screen shake never shows a gap
     const bleed = JUICE.edgeBleed;
     ctx.fillRect(-bleed, y, CONFIG.canvas.width + bleed * 2, h + bleed);
+
+    // Diagonal stripes that scroll with the candles
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(-bleed, y, CONFIG.canvas.width + bleed * 2, h + bleed);
+    ctx.clip();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+    const off = bg.scroll % 28;
+    for (let x = -bleed - 28 - off; x < CONFIG.canvas.width + bleed + 28; x += 28) {
+        ctx.beginPath();
+        ctx.moveTo(x, y + h + bleed);
+        ctx.lineTo(x + 12, y + h + bleed);
+        ctx.lineTo(x + 12 + h + bleed, y);
+        ctx.lineTo(x + h + bleed, y);
+        ctx.closePath();
+        ctx.fill();
+    }
+    ctx.restore();
 
     // Edge highlight
     ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
@@ -1229,11 +1610,13 @@ function drawTeardrop(ctx, cx, baseY, w, h) {
 // Game Over
 function gameOver() {
     game.running = false;
+    game.screen = 'over';
     game.toasts = [];
     addTrauma(JUICE.deathTrauma);
 
     // Update high score
-    if (game.score > game.highScore) {
+    const newBest = game.score > game.highScore;
+    if (newBest) {
         game.highScore = game.score;
         localStorage.setItem('flappyCakeHighScore', game.highScore.toString());
         updateHighScoreDisplay();
@@ -1242,8 +1625,11 @@ function gameOver() {
     // Show the game over screen once the death burst and shake have played
     document.getElementById('finalScore').textContent = game.score;
     document.getElementById('finalHighScore').textContent = game.highScore;
+    document.getElementById('newBest').hidden = !newBest;
     setTimeout(() => {
+        document.getElementById('gameContainer').classList.remove('playing');
         document.getElementById('gameOverScreen').classList.add('active');
+        screenShownAt = performance.now();
     }, JUICE.gameOverDelayMs);
 
     // Create explosion particles
@@ -1270,6 +1656,8 @@ function animateScorePop() {
 // Update High Score Display
 function updateHighScoreDisplay() {
     document.getElementById('highScore').textContent = 'Best: ' + game.highScore;
+    document.getElementById('startBest').textContent = game.highScore;
+    document.getElementById('startBestLine').hidden = game.highScore === 0;
 }
 
 // Simple Sound Effects (using Web Audio API)
