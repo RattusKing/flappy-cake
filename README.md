@@ -8,7 +8,7 @@ A cute, professional 2D browser game where you guide a kawaii cake through candl
 - 🎨 Neon cyberpunk aesthetic with colorful background
 - 🍰 Adorable 3D-rendered cake character (made in Blender)
 - 🕯️ Striped 3D candle obstacles with live flames
-- 💫 Particle effects
+- 💫 Particle effects, squash-and-stretch and screen shake (turned off when your device asks for reduced motion)
 - 🎵 Sound effects
 - 📊 High score tracking (localStorage)
 - 📱 Responsive design
